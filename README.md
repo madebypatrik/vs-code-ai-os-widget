@@ -26,7 +26,7 @@
 
 ## ⚡ What This Does
 
-- 🔵 **Lives in the menu bar** — a small pill in VS Code blue that shows status, project and waiting time
+- 🔵 **Lives in the menu bar** — a small pill in VS Code blue: a status ring and a timer, nothing more
 - 🟠 **Tells you when you're needed** — "Waiting for approval" or "Your turn", with the command the agent wants to run
 - 🫧 **Calm reminder** — the card shows for 10 seconds, then the pill keeps breathing softly until you answer
 - 🙈 **Stays out of the way** — no card while VS Code is already in front, only the pill
@@ -40,9 +40,12 @@
 | Pill | Meaning |
 |------|---------|
 | Blue icon only | Nothing running |
-| 🟢 pulsing dot · *Arbetar* | The agent is working |
-| 🟠 *Väntar på godkännande* | A tool call is waiting for your approval |
-| 🟢 *Din tur* | The agent has answered and waits for you |
+| Spinning gray ring · timer | The agent is working |
+| 🟠 ring · timer | A tool call is waiting for your approval |
+| 🟢 ring · timer | The agent has answered and waits for you |
+| 🔵 ring · timer | The agent sent a reply and may keep working |
+
+The timer shows how long the most urgent session has been in its current state. Hover the pill for the state in words.
 
 The UI is in Swedish.
 
@@ -104,7 +107,7 @@ VS Code Copilot ──hook──▶ ~/.agentpill/report.sh ──POST──▶ 1
 1. `scripts/install.sh` writes `~/.copilot/hooks/agentpill.json`, which runs `report.sh` on `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`.
 2. `report.sh` forwards the hook payload to the app on localhost and always exits 0, so it can never block the agent.
 3. A pure state machine turns events into states. A tool call that has had no `PostToolUse` after 3 seconds is treated as waiting for approval.
-4. `Stop` does not mean "your turn" right away. The agent sometimes sends a message and then keeps working. For 8 seconds (configurable) the pill shows a speech bubble ("Svar"). If a tool event arrives in that window, the message was an interim reply: the pill goes back to working and keeps a small bubble until the turn ends. If nothing happens, it becomes "Din tur" and the card and notification appear as before.
+4. `Stop` does not mean "your turn" right away. The agent sometimes sends a message and then keeps working. For 8 seconds (configurable) the pill shows a blue ring ("Svar"). If a tool event arrives in that window, the message was an interim reply: the pill goes back to working. If nothing happens, it becomes "Din tur" and the card and notification appear as before.
 
 ### Development
 ```bash
