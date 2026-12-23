@@ -48,7 +48,7 @@
 
 The timer shows how long the most urgent session has been in its current state. Hover the pill for the state in words.
 
-In the session list, a pulsing gray ring around a session's dot means a background agent started by that chat is still running ("Bakgrundsagent kör"). When the ring goes away, every agent is done and it really is your turn.
+In the session list, a pulsing green and yellow ring around a session's dot means a background agent started by that chat is still running ("Bakgrundsagent kör"). When the ring goes away, every agent is done and it really is your turn.
 
 The UI is in Swedish.
 
