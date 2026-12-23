@@ -39,6 +39,15 @@ final class AppSettings {
     /// Floating small widget under the pill all the time (off: info lives in the pill, card drops down when needed).
     var alwaysVisible: Bool { didSet { defaults.set(alwaysVisible, forKey: Key.alwaysVisible) } }
 
+    /// Paused sessions: id, folder, chat name and time, kept so the list survives a restart.
+    @ObservationIgnored var pausedSessions: [PausedSession] {
+        get {
+            defaults.data(forKey: "pausedSessions")
+                .flatMap { try? JSONDecoder().decode([PausedSession].self, from: $0) } ?? []
+        }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: "pausedSessions") }
+    }
+
     /// Backed by `SMAppService`, so it reflects what System Settings says.
     var launchAtLogin: Bool {
         didSet {

@@ -48,7 +48,7 @@
 
 The timer shows how long the most urgent session has been in its current state. Hover the pill for the state in words.
 
-In the session list, a pulsing gray ring around a session's dot means a background agent started by that chat is still running ("Bakgrundsagent kör"). When the ring goes away, every agent is done and it really is your turn.
+In the session list, a pulsing green and yellow ring around a session's dot means a background agent started by that chat is still running ("Bakgrundsagent kör"). When the ring goes away, every agent is done and it really is your turn.
 
 The UI is in Swedish.
 
@@ -94,6 +94,7 @@ Hooks are loaded when the Copilot runtime starts, so a full quit is needed once.
 - **Öppna terminal** brings the existing Warp (or Terminal.app) window to the front and closes the card
 - Click a session row (or its notification) to open that chat in VS Code. Without the AgentPill Opener extension it opens the Agents window
 - **Påminn om 5 min** hides the card for 5 minutes, **×** for 2 minutes
+- **⏸** on a session row puts it in the **Pausade** list at the bottom of the card, folded away with a count. It stays silent until you take it back (▶) or send it a new prompt, and survives a restart
 - **×** on a session row closes only that session; it comes back when you send a new prompt or the agent needs you again
 
 ### Try it without VS Code
@@ -140,6 +141,7 @@ scripts/build-app.sh --dmg                          # build/AgentPill.app + .dmg
 - The server listens on `127.0.0.1` only. Requests with an `Origin` header (every browser request) are rejected with 403.
 - Any program on your Mac can post an event to the port. That only affects what the pill shows.
 - To show chat names the app reads only VS Code's chat index and Copilot CLI's `workspace.yaml`, at paths derived from `transcript_path`. Other paths in a payload are ignored.
+- To keep the pause list across restarts, the app stores each paused chat's id, folder, chat name, transcript path and pause time in its own preferences. They are removed when the chat is resumed or removed.
 - The AgentPill Opener extension only accepts `kind=local|cli` and a plain session id, and only opens that chat.
 - `--install-hooks` writes `~/.agentpill/report.sh` and `~/.copilot/hooks/agentpill.json`. An existing file is backed up to `*.bak` first, and `--uninstall-hooks` restores it.
 

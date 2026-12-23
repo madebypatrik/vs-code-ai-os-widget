@@ -20,6 +20,7 @@ final class SessionStore {
     init(settings: AppSettings) {
         self.settings = settings
         machine = StateMachine(config: settings.stateMachineConfig)
+        machine.restore(settings.pausedSessions)
     }
 
     var sessions: [Session] { machine.orderedSessions }
@@ -41,6 +42,7 @@ final class SessionStore {
         now = Date()
         publish(machine.handle(event, now: now))
         refreshTitle(sessionId: machine.parentOf[event.sessionId] ?? event.sessionId)
+        savePaused() // a new prompt takes a session out of the pause list
     }
 
     /// The chat for a session, if its transcript is a known Copilot transcript.
@@ -74,6 +76,26 @@ final class SessionStore {
         publish(machine.dockBadgeAppeared(now: now))
     }
 
+    var pausedSessions: [Session] { machine.pausedSessions }
+
+    /// Puts a session in the pause list.
+    func pause(_ sessionId: String) {
+        now = Date()
+        if let transition = machine.pause(sessionId: sessionId, now: now) { publish([transition]) }
+        savePaused()
+    }
+
+    func resume(_ sessionId: String) {
+        now = Date()
+        machine.resume(sessionId: sessionId, now: now)
+        savePaused()
+    }
+
+    private func savePaused() {
+        let paused = machine.pausedSnapshot
+        if paused != settings.pausedSessions { settings.pausedSessions = paused }
+    }
+
     /// × on a session row: hides it until it needs the user again.
     func dismiss(_ sessionId: String) {
         now = Date()
@@ -82,6 +104,7 @@ final class SessionStore {
 
     func remove(_ sessionId: String) {
         if let transition = machine.remove(sessionId: sessionId) { publish([transition]) }
+        savePaused()
     }
 
     /// Previews/debug: pretend `seconds` have passed (runs timers).

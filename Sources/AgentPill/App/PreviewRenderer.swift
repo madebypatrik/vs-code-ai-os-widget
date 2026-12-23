@@ -46,6 +46,12 @@ enum PreviewRenderer {
         backgroundSingle.debugSetTitle("Granska hela kodbasen", for: "my-app")
         backgroundSingle.debugStartBackgroundAgent(for: "my-app")
 
+        let paused = store([("UserPromptSubmit", "my-app", nil, nil), ("Stop", "web-app", nil, nil),
+                            ("Stop", "api-server", nil, nil), ("Stop", "blog", nil, nil)])
+        paused.debugSetTitle("Ny startsida", for: "web-app")
+        paused.pause("web-app")
+        paused.pause("api-server")
+
         let panel = PanelModel()
         panel.isVisible = true
         for (name, s) in [("approval", approval), ("yourturn", yourTurn), ("replied", replied), ("interim", interim), ("working", working), ("multi", multi), ("idle", idle),
@@ -58,6 +64,14 @@ enum PreviewRenderer {
                 .padding(10).background(Color(white: 0.92)).environment(\.colorScheme, .dark)
             write(widget, to: dir.appendingPathComponent("widget-\(name).png"))
         }
+        let open = PanelModel()
+        open.isVisible = true
+        open.showsPaused = true
+        let openCard = ActivityCardView(store: paused, panel: open, port: 0, onOpen: { _ in }, onOpenTerminal: { _ in }, onSnooze: {})
+            .padding(10).background(Color(white: 0.92)).environment(\.colorScheme, .dark)
+        write(openCard, to: dir.appendingPathComponent("card-paused.png"))
+        paused.resume("web-app")
+        paused.resume("api-server")
         print("Previews written to \(dir.path)")
     }
 

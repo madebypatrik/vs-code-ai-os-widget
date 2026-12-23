@@ -148,6 +148,8 @@ final class ActivityPanelController {
             _ = store.sessions.count
             _ = store.aggregateState
             _ = model.isExpanded
+            _ = model.showsPaused
+            _ = store.pausedSessions.count
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
