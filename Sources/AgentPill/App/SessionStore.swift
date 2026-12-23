@@ -14,6 +14,8 @@ final class SessionStore {
     @ObservationIgnored var onTick: ((Date) -> Void)?
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private let titleReader = CopilotChatTitleReader()
+    @ObservationIgnored private let home = FileManager.default.homeDirectoryForCurrentUser.path
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -38,6 +40,33 @@ final class SessionStore {
         syncConfig()
         now = Date()
         publish(machine.handle(event, now: now))
+        refreshTitle(sessionId: machine.parentOf[event.sessionId] ?? event.sessionId)
+    }
+
+    /// The chat for a session, if its transcript is a known Copilot transcript.
+    func chat(for session: Session) -> CopilotChat? {
+        session.transcriptPath.flatMap { CopilotChat(transcriptPath: $0, home: home) }
+    }
+
+    /// Reads the chat name in the background; titles change when a chat is renamed.
+    private func refreshTitle(sessionId: String) {
+        guard let session = machine.sessions[sessionId], let chat = chat(for: session) else { return }
+        let reader = titleReader
+        Task { [weak self] in
+            guard let title = await reader.title(for: chat) else { return }
+            self?.machine.setTitle(title, for: sessionId)
+        }
+    }
+
+    /// Previews: sets a chat name directly.
+    func debugSetTitle(_ title: String, for sessionId: String) {
+        machine.setTitle(title, for: sessionId)
+    }
+
+    /// Previews: starts a background subagent under `sessionId`.
+    func debugStartBackgroundAgent(for sessionId: String) {
+        machine.handle(HookEvent(eventName: "PreToolUse", sessionId: "\(sessionId)-agent", toolName: "grep",
+                                 parentSessionId: sessionId), now: now)
     }
 
     func dockBadgeAppeared() {
@@ -58,8 +87,9 @@ final class SessionStore {
     /// JSON snapshot for `GET /state` (debugging, local only). Tool details are omitted.
     func stateJSON() -> String {
         let sessions = machine.orderedSessions.map { s -> [String: Any] in
-            ["id": s.id, "project": s.projectName, "state": "\(s.state)",
-             "tool": s.pendingTool?.name ?? NSNull(), "since": Int(now.timeIntervalSince(s.stateSince))]
+            ["id": s.id, "project": s.projectName, "title": s.title ?? NSNull(), "state": "\(s.state)",
+             "tool": s.pendingTool?.name ?? NSNull(), "backgroundAgents": s.backgroundAgents.count,
+             "since": Int(now.timeIntervalSince(s.stateSince))]
         }
         let object: [String: Any] = ["aggregate": "\(machine.aggregateState.displayState)", "sessions": sessions]
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()

@@ -301,4 +301,59 @@ final class StateMachineTests: XCTestCase {
         XCTAssertEqual(transitions.map(\.sessionId), ["child"])
         XCTAssertEqual(machine.sessions["s1"]?.state, .working)
     }
+
+    // MARK: - Background subagents
+
+    func testBackgroundSubagentShowsRingUntilItStops() {
+        var machine = StateMachine()
+        machine.handle(event("UserPromptSubmit"), now: t0)
+        machine.handle(subagent("PreToolUse", tool: "grep"), now: at(1))
+        XCTAssertEqual(machine.sessions["s1"]?.hasBackgroundJob, true)
+        XCTAssertEqual(machine.sessions["s1"]?.showsBackgroundJob, false, "hidden while the parent works")
+        machine.handle(event("Stop"), now: at(2))
+        XCTAssertEqual(machine.sessions["s1"]?.state, .yourTurn)
+        XCTAssertEqual(machine.sessions["s1"]?.showsBackgroundJob, true)
+        machine.handle(subagent("PostToolUse", tool: "grep"), now: at(3))
+        XCTAssertEqual(machine.sessions["s1"]?.state, .yourTurn, "subagent tools do not wake the parent")
+        machine.handle(subagent("agentStop"), now: at(4))
+        XCTAssertEqual(machine.sessions["s1"]?.hasBackgroundJob, false)
+        XCTAssertEqual(machine.sessions["s1"]?.lastEventAt, at(4))
+    }
+
+    func testSeveralBackgroundSubagentsAreCountedSeparately() {
+        var machine = StateMachine()
+        machine.handle(event("UserPromptSubmit"), now: t0)
+        var other = event("PreToolUse", session: "child2", tool: "view")
+        other.parentSessionId = "s1"
+        machine.handle(subagent("PreToolUse", tool: "grep"), now: at(1))
+        machine.handle(other, now: at(1))
+        machine.handle(event("Stop"), now: at(2))
+        XCTAssertEqual(machine.sessions["s1"]?.backgroundAgents.count, 2)
+        machine.handle(subagent("Stop"), now: at(3))
+        XCTAssertEqual(machine.sessions["s1"]?.showsBackgroundJob, true)
+        other.eventName = "Stop"
+        machine.handle(other, now: at(4))
+        XCTAssertEqual(machine.sessions["s1"]?.showsBackgroundJob, false)
+    }
+
+    func testRunningSubagentKeepsChatFromExpiring() {
+        var machine = StateMachine(config: .init(yourTurnTimeout: 60, backgroundAgentTimeout: 600))
+        machine.handle(event("UserPromptSubmit"), now: t0)
+        machine.handle(subagent("PreToolUse", tool: "grep"), now: at(1))
+        machine.handle(event("Stop"), now: at(2))
+        XCTAssertEqual(machine.tick(now: at(300)), [])
+        XCTAssertNotNil(machine.sessions["s1"])
+    }
+
+    func testSilentSubagentIsDroppedAfterTimeout() {
+        var machine = StateMachine(config: .init(backgroundAgentTimeout: 600))
+        machine.handle(event("UserPromptSubmit"), now: t0)
+        machine.handle(subagent("PreToolUse", tool: "grep"), now: at(1))
+        machine.handle(event("Stop"), now: at(2))
+        machine.tick(now: at(500))
+        XCTAssertEqual(machine.sessions["s1"]?.hasBackgroundJob, true)
+        machine.tick(now: at(601))
+        XCTAssertEqual(machine.sessions["s1"]?.hasBackgroundJob, false)
+        XCTAssertEqual(machine.sessions["s1"]?.state, .yourTurn)
+    }
 }

@@ -12,14 +12,18 @@ public struct StateMachineConfig: Sendable, Equatable {
     /// Time after Stop during which further agent activity means it only sent an interim
     /// message and keeps working. 0 = Stop is always `yourTurn` right away.
     public var replyGraceDelay: TimeInterval
+    /// A subagent not heard from for this long is assumed gone (cancelled or crashed without Stop).
+    public var backgroundAgentTimeout: TimeInterval
 
     public init(
         approvalDelay: TimeInterval = 3,
         replyGraceDelay: TimeInterval = 0,
         yourTurnTimeout: TimeInterval? = nil,
         staleTimeout: TimeInterval = 2 * 60 * 60,
-        autoApprovedTools: Set<String> = []
+        autoApprovedTools: Set<String> = [],
+        backgroundAgentTimeout: TimeInterval = 30 * 60
     ) {
+        self.backgroundAgentTimeout = backgroundAgentTimeout
         self.approvalDelay = approvalDelay
         self.yourTurnTimeout = yourTurnTimeout
         self.staleTimeout = staleTimeout
@@ -94,6 +98,7 @@ public struct StateMachine: Sendable {
             session.cwd = cwd
             session.projectName = Session.projectName(for: cwd)
         }
+        if let path = event.transcriptPath, !path.isEmpty { session.transcriptPath = path }
         session.lastEventAt = now
         let previous = session.state
 
@@ -167,6 +172,16 @@ public struct StateMachine: Sendable {
         }
         guard var session = sessions[parent] else { return transitions }
         session.lastEventAt = now
+        // Track the subagent until its own Stop: a background agent keeps running after the
+        // parent's turn has ended, and the chat shows a ring until it is done.
+        switch event.kind {
+        case .stop:
+            session.backgroundAgents[event.sessionId] = nil
+        case .userPromptSubmit, .preToolUse, .postToolUse:
+            session.backgroundAgents[event.sessionId] = now
+        case .unknown:
+            if session.backgroundAgents[event.sessionId] != nil { session.backgroundAgents[event.sessionId] = now }
+        }
         sessions[parent] = session
 
         let busy: Set<AgentState> = [.working, .toolPending, .needsApproval]
@@ -176,6 +191,7 @@ public struct StateMachine: Sendable {
         var forwarded = event
         forwarded.sessionId = parent
         forwarded.parentSessionId = nil
+        forwarded.transcriptPath = nil // keep the parent's own transcript
         return transitions + handle(forwarded, now: now)
     }
 
@@ -185,11 +201,25 @@ public struct StateMachine: Sendable {
         var transitions: [StateTransition] = []
         for id in sessions.keys.sorted() {
             guard var session = sessions[id] else { continue }
+            if session.hasBackgroundJob {
+                session.backgroundAgents = session.backgroundAgents.filter {
+                    now.timeIntervalSince($0.value) < config.backgroundAgentTimeout
+                }
+                // The last agent just went quiet: the chat counts as quiet from now on.
+                if !session.hasBackgroundJob { session.lastEventAt = now }
+                sessions[id] = session
+            }
             let idleFor = now.timeIntervalSince(session.lastEventAt)
 
-            let expired = session.state.needsAttention
-                ? session.state == .yourTurn && config.yourTurnTimeout.map { idleFor >= $0 } == true
-                : idleFor >= config.staleTimeout
+            let expired: Bool
+            if session.hasBackgroundJob {
+                expired = false // a subagent is still running for this chat
+            } else if session.state.needsAttention {
+                // Waiting for the user: keep it until they act (or the optional timeout).
+                expired = session.state == .yourTurn && config.yourTurnTimeout.map { idleFor >= $0 } == true
+            } else {
+                expired = idleFor >= config.staleTimeout
+            }
             if expired {
                 sessions[id] = nil
                 parentOf = parentOf.filter { $0.value != id }
@@ -237,6 +267,15 @@ public struct StateMachine: Sendable {
         guard let session = sessions.removeValue(forKey: sessionId) else { return nil }
         parentOf = parentOf.filter { $0.value != sessionId }
         return StateTransition(sessionId: sessionId, from: session.state, to: .idle, session: nil)
+    }
+
+    /// Sets the chat name. Returns true if it changed.
+    @discardableResult
+    public mutating func setTitle(_ title: String?, for sessionId: String) -> Bool {
+        guard var session = sessions[sessionId], session.title != title else { return false }
+        session.title = title
+        sessions[sessionId] = session
+        return true
     }
 
     // MARK: - Helpers

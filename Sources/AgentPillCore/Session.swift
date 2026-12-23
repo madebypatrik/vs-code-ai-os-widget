@@ -19,6 +19,10 @@ public struct Session: Identifiable, Equatable, Sendable {
     public let id: String
     public var cwd: String
     public var projectName: String
+    /// Chat name (VS Code's chat title or the Copilot CLI session name). Nil until it has been read.
+    public var title: String?
+    /// Transcript from the hook payload (`transcript_path`), used to find the chat and its title.
+    public var transcriptPath: String?
     public var state: AgentState
     public var pendingTool: ToolSummary?
     /// When the current (displayed) state started. Kept from PreToolUse when escalating to
@@ -34,6 +38,18 @@ public struct Session: Identifiable, Equatable, Sendable {
     /// The agent sent a message during this turn and then kept working. Cleared by a new
     /// prompt and when the turn really ends (`yourTurn`).
     public var hasInterimReply: Bool
+    /// Subagents of this chat that have not stopped yet: agent id → when it was last heard from.
+    /// Copilot can run agents in the background (`task` with `mode: "background"`); they keep
+    /// working after the chat's own turn has ended.
+    public var backgroundAgents: [String: Date] = [:]
+
+    /// True while one of the chat's subagents is still running.
+    public var hasBackgroundJob: Bool { !backgroundAgents.isEmpty }
+
+    /// The background marker only means something when the agent itself is not working.
+    public var showsBackgroundJob: Bool {
+        hasBackgroundJob && (state == .yourTurn || state == .idle || state == .replied)
+    }
 
     public init(
         id: String,
@@ -60,9 +76,18 @@ public struct Session: Identifiable, Equatable, Sendable {
         self.hasInterimReply = hasInterimReply
     }
 
+    /// Main label: the chat name, or the project folder when the chat has no name yet.
+    public var displayName: String { title ?? projectName }
+
+    /// "Chat name · project" when the chat has a name, otherwise just the project.
+    public var fullName: String { title.map { "\($0) · \(projectName)" } ?? projectName }
+
+    /// Folder name of `cwd`. Worktrees (`<repo>/.claude/worktrees/<name>`) are named after the repo.
     public static func projectName(for cwd: String) -> String {
         guard !cwd.isEmpty else { return "Okänt projekt" }
-        let name = URL(fileURLWithPath: cwd).lastPathComponent
+        var path = cwd
+        if let range = path.range(of: "/.claude/worktrees/") { path = String(path[..<range.lowerBound]) }
+        let name = URL(fileURLWithPath: path).lastPathComponent
         return name.isEmpty || name == "/" ? cwd : name
     }
 }

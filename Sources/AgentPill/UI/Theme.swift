@@ -25,6 +25,11 @@ enum Theme {
         }
     }
 
+    /// Shown next to a chat whose background agent still runs after the agent's turn.
+    static let backgroundJobLabel = "Bakgrundsagent kör"
+    /// Short form for the narrow compact widget.
+    static let backgroundJobShort = "agent kör"
+
     static func pillLabel(for state: AgentState) -> String {
         switch state.displayState {
         case .needsApproval: "Väntar"

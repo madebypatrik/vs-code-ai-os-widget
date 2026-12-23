@@ -57,6 +57,8 @@ public struct HookEvent: Decodable, Sendable, Equatable {
     /// Session of the agent that started this one when the event comes from a subagent
     /// (Copilot runs subagents under their own session id). Nil for top-level sessions.
     public var parentSessionId: String?
+    /// Path to the session's transcript (JSONL), sent with every hook event.
+    public var transcriptPath: String?
 
     public var kind: Kind { Kind(name: eventName) }
 
@@ -68,7 +70,8 @@ public struct HookEvent: Decodable, Sendable, Equatable {
         toolInput: JSONValue? = nil,
         timestamp: Date? = nil,
         stopReason: String? = nil,
-        parentSessionId: String? = nil
+        parentSessionId: String? = nil,
+        transcriptPath: String? = nil
     ) {
         self.eventName = eventName
         self.sessionId = sessionId
@@ -78,6 +81,7 @@ public struct HookEvent: Decodable, Sendable, Equatable {
         self.timestamp = timestamp
         self.stopReason = stopReason
         self.parentSessionId = parentSessionId
+        self.transcriptPath = transcriptPath
     }
 
     public static func decode(_ data: Data) throws -> HookEvent {
@@ -123,6 +127,7 @@ public struct HookEvent: Decodable, Sendable, Equatable {
         toolInput = value("tool_input", "toolInput", "toolArgs", "tool_args")
         stopReason = value("stop_reason", "stopReason", "reason")?.stringValue
         timestamp = value("timestamp", "time").flatMap(Self.parseDate)
+        transcriptPath = value("transcript_path", "transcriptPath")?.stringValue
 
         let sessionId = self.sessionId
         let parent = value("parent_agent_id", "parentAgentId", "parent_session_id", "parentSessionId")?.stringValue

@@ -18,6 +18,7 @@ struct ActivityCardView: View {
     let panel: PanelModel
     let port: UInt16
     let onOpen: (Session?) -> Void
+    let onOpenTerminal: (Session?) -> Void
     let onSnooze: () -> Void
 
     private var sessions: [Session] { store.sessions }
@@ -48,7 +49,7 @@ struct ActivityCardView: View {
             Text(headerTrailing)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
-                .truncationMode(.middle)
+                .truncationMode(.tail)
             Button { panel.onClose?() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
@@ -66,7 +67,7 @@ struct ActivityCardView: View {
     private var headerTrailing: String {
         switch sessions.count {
         case 0: ""
-        case 1: sessions[0].projectName
+        case 1: sessions[0].displayName
         default: "\(sessions.count) sessioner"
         }
     }
@@ -114,6 +115,8 @@ struct ActivityCardView: View {
         let detail: Text
         if session.state == .needsApproval || session.state == .toolPending, let tool = session.pendingTool {
             detail = toolText(tool)
+        } else if session.showsBackgroundJob {
+            detail = Text(Theme.backgroundJobLabel)
         } else if session.state == .yourTurn {
             detail = Text("Väntat")
         } else if session.state == .replied {
@@ -121,7 +124,9 @@ struct ActivityCardView: View {
         } else {
             detail = Text("Pågår")
         }
-        return Text("\(detail) · \(Text(time).monospacedDigit())")
+        // The header shows the chat name; keep the project visible here.
+        let project = session.title == nil ? Text("") : Text("\(session.projectName) · ")
+        return Text("\(project)\(detail) · \(Text(time).monospacedDigit())")
             .font(.system(size: 14))
             .foregroundStyle(Theme.bodyText)
             .lineLimit(2)
@@ -136,7 +141,7 @@ struct ActivityCardView: View {
 
     private var buttons: some View {
         HStack(spacing: 8) {
-            Button("Öppna VS Code") { onOpen(store.attentionSessions.first ?? sessions.first) }
+            Button("Öppna terminal") { onOpenTerminal(store.attentionSessions.first ?? sessions.first) }
                 .buttonStyle(CardButtonStyle())
             Button("Påminn om 5 min", action: onSnooze)
                 .buttonStyle(CardButtonStyle(foreground: Theme.secondaryText))
@@ -154,9 +159,9 @@ private struct SessionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                StatusDot(state: session.state, size: 8)
+                StatusDot(state: session.state, size: 8, backgroundJob: session.showsBackgroundJob)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(session.projectName)
+                    Text(session.displayName)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -179,13 +184,19 @@ private struct SessionRow: View {
         .onHover { hovering = $0 }
     }
 
+    /// "project · status" when the chat has a name (the name is on the first line).
     private var statusLine: String {
-        switch session.state.displayState {
+        session.title == nil ? status : "\(session.projectName) · \(status)"
+    }
+
+    private var status: String {
+        let base = switch session.state.displayState {
         case .needsApproval: session.pendingTool?.plainText ?? "Väntar på godkännande"
         case .yourTurn: "Din tur"
         case .replied: "Nytt svar"
         default: session.hasInterimReply ? "Arbetar · nytt svar" : "Arbetar"
         }
+        return session.showsBackgroundJob ? "\(base) · \(Theme.backgroundJobLabel)" : base
     }
 }
 

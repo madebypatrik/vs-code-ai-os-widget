@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: store,
             port: settings.validPort,
             onOpen: { [weak self] session in self?.open(session) },
+            onOpenTerminal: { [weak self] session in self?.openTerminal(session) },
             onSnooze: { [weak self] in self?.snooze(minutes: 5) }
         )
         panelController.model.onClose = { [weak self] in self?.snooze(minutes: 2) }
@@ -59,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         server.start()
 
-        notifier.onOpen = { cwd in VSCodeLauncher.open(cwd: cwd) }
+        notifier.onOpen = { [weak self] id in self?.openChat(self?.store.sessions.first { $0.id == id }) }
 
         // You switched to VS Code: the chats are in view, so fold away a card that opened by itself.
         focusWatcher.onVSCodeActivated = { [weak self] in
@@ -162,7 +163,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func open(_ session: Session?) {
         snooze(minutes: 5) // hides the card; back in 5 min if still waiting
-        VSCodeLauncher.open(cwd: session?.cwd)
+        openChat(session)
+    }
+
+    private func openChat(_ session: Session?) {
+        VSCodeLauncher.open(chat: session.flatMap { store.chat(for: $0) }, cwd: session?.cwd)
+    }
+
+    private func openTerminal(_ session: Session?) {
+        snooze(minutes: 5)
+        TerminalLauncher.open()
     }
 
     // MARK: - Menu

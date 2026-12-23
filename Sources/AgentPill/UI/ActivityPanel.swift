@@ -45,8 +45,16 @@ final class ActivityPanelController {
     /// True if the card opened by itself (it then also closes by itself).
     private(set) var openedAutomatically = false
 
-    init(store: SessionStore, port: UInt16, onOpen: @escaping (Session?) -> Void, onSnooze: @escaping () -> Void) {
-        let view = WidgetContainer(store: store, panel: model, port: port, onOpen: onOpen, onSnooze: onSnooze)
+    init(
+        store: SessionStore,
+        port: UInt16,
+        onOpen: @escaping (Session?) -> Void,
+        onOpenTerminal: @escaping (Session?) -> Void,
+        onSnooze: @escaping () -> Void
+    ) {
+        let view = WidgetContainer(
+            store: store, panel: model, port: port, onOpen: onOpen, onOpenTerminal: onOpenTerminal, onSnooze: onSnooze
+        )
         hostingView = NSHostingView(rootView: view)
         hostingView.sizingOptions = [.intrinsicContentSize]
         panel.contentView = hostingView
