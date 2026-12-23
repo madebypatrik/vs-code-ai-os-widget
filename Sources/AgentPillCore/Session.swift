@@ -55,6 +55,10 @@ public struct Session: Identifiable, Equatable, Sendable {
     /// it needs the user again (see `StateMachine.dismiss`). Nil = shown.
     public var dismissedAt: Date?
 
+    /// When the user put the session aside. A paused session is listed separately, stays silent
+    /// and never expires, until the user resumes it or sends it a new prompt.
+    public var pausedAt: Date?
+
     public init(
         id: String,
         cwd: String,
