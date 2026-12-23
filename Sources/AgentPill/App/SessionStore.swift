@@ -74,6 +74,12 @@ final class SessionStore {
         publish(machine.dockBadgeAppeared(now: now))
     }
 
+    /// × on a session row: hides it until it needs the user again.
+    func dismiss(_ sessionId: String) {
+        now = Date()
+        if let transition = machine.dismiss(sessionId: sessionId, now: now) { publish([transition]) }
+    }
+
     func remove(_ sessionId: String) {
         if let transition = machine.remove(sessionId: sessionId) { publish([transition]) }
     }

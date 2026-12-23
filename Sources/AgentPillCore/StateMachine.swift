@@ -55,12 +55,15 @@ public struct StateMachine: Sendable {
 
     /// Most urgent displayed state across sessions (`needsApproval` > `yourTurn` > `working` > `idle`).
     public var aggregateState: AgentState {
-        sessions.values.map(\.state.displayState).max() ?? .idle
+        visibleSessions.map(\.state.displayState).max() ?? .idle
     }
 
-    /// Sessions sorted by urgency, then by how long they have waited.
+    /// Sessions the user has not closed.
+    private var visibleSessions: [Session] { sessions.values.filter { $0.dismissedAt == nil } }
+
+    /// Visible sessions sorted by urgency, then by how long they have waited.
     public var orderedSessions: [Session] {
-        sessions.values.sorted {
+        visibleSessions.sorted {
             if $0.state.displayState != $1.state.displayState {
                 return $0.state.displayState > $1.state.displayState
             }
@@ -74,7 +77,7 @@ public struct StateMachine: Sendable {
     /// True when some session has a message from the agent that is not a "your turn" yet:
     /// it just replied, or it replied and then kept working.
     public var hasReply: Bool {
-        sessions.values.contains { $0.state == .replied || ($0.hasInterimReply && !$0.state.needsAttention) }
+        visibleSessions.contains { $0.state == .replied || ($0.hasInterimReply && !$0.state.needsAttention) }
     }
 
     // MARK: - Events
@@ -157,6 +160,11 @@ public struct StateMachine: Sendable {
             break
         }
 
+        // A closed row comes back on a new prompt or when the session starts to need the user.
+        if kind == .userPromptSubmit
+            || (previous != session.state && session.state.needsAttention) {
+            session.dismissedAt = nil
+        }
         sessions[session.id] = session
         guard previous != session.state else { return [] }
         return [StateTransition(sessionId: session.id, from: previous, to: session.state, session: session)]
@@ -231,6 +239,12 @@ public struct StateMachine: Sendable {
                 session.state = .yourTurn // stateSince stays at Stop
                 session.yourTurnDeadline = nil
                 session.hasInterimReply = false
+                // Closed after this reply arrived: the user has seen it, so stay closed.
+                if let dismissedAt = session.dismissedAt, dismissedAt >= session.stateSince {
+                    sessions[id] = session
+                    continue
+                }
+                session.dismissedAt = nil
                 sessions[id] = session
                 transitions.append(StateTransition(sessionId: id, from: .replied, to: .yourTurn, session: session))
                 continue
@@ -239,6 +253,7 @@ public struct StateMachine: Sendable {
             if session.state == .toolPending, let deadline = session.approvalDeadline, now >= deadline {
                 session.state = .needsApproval // stateSince stays at PreToolUse
                 session.approvalDeadline = nil
+                session.dismissedAt = nil
                 sessions[id] = session
                 transitions.append(StateTransition(sessionId: id, from: .toolPending, to: .needsApproval, session: session))
             }
@@ -257,8 +272,19 @@ public struct StateMachine: Sendable {
         if previous != .toolPending { session.stateSince = now }
         session.state = .needsApproval
         session.approvalDeadline = nil
+        session.dismissedAt = nil
         sessions[session.id] = session
         return [StateTransition(sessionId: session.id, from: previous, to: .needsApproval, session: session)]
+    }
+
+    /// Closes a session's row without forgetting the session: ongoing work does not bring it
+    /// back, but a new prompt or a new need for the user does. Returns a transition without a
+    /// session, like `remove`, so notifications and reminders are cleared.
+    @discardableResult
+    public mutating func dismiss(sessionId: String, now: Date = Date()) -> StateTransition? {
+        guard let session = sessions[sessionId], session.dismissedAt == nil else { return nil }
+        sessions[sessionId]?.dismissedAt = now
+        return StateTransition(sessionId: sessionId, from: session.state, to: .idle, session: nil)
     }
 
     /// Removes a session (e.g. from a context menu). Returns the transition if it existed.

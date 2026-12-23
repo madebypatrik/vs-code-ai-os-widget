@@ -94,6 +94,7 @@ Hooks are loaded when the Copilot runtime starts, so a full quit is needed once.
 - **Öppna terminal** brings the existing Warp (or Terminal.app) window to the front and closes the card
 - Click a session row (or its notification) to open that chat in VS Code. Without the AgentPill Opener extension it opens the Agents window
 - **Påminn om 5 min** hides the card for 5 minutes, **×** for 2 minutes
+- **×** on a session row closes only that session; it comes back when you send a new prompt or the agent needs you again
 
 ### Try it without VS Code
 ```bash
