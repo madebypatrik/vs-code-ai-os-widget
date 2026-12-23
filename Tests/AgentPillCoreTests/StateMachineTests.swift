@@ -301,4 +301,119 @@ final class StateMachineTests: XCTestCase {
         XCTAssertEqual(transitions.map(\.sessionId), ["child"])
         XCTAssertEqual(machine.sessions["s1"]?.state, .working)
     }
+
+    // MARK: - Background subagents
+
+    func testBackgroundSubagentShowsRingUntilItStops() {
+        var machine = StateMachine()
+        machine.handle(event("UserPromptSubmit"), now: t0)
+        machine.handle(subagent("PreToolUse", tool: "grep"), now: at(1))
+        XCTAssertEqual(machine.sessions["s1"]?.hasBackgroundJob, true)
+        XCTAssertEqual(machine.sessions["s1"]?.showsBackgroundJob, false, "hidden while the parent works")
+        machine.handle(event("Stop"), now: at(2))
+        XCTAssertEqual(machine.sessions["s1"]?.state, .yourTurn)
+        XCTAssertEqual(machine.sessions["s1"]?.showsBackgroundJob, true)
+        machine.handle(subagent("PostToolUse", tool: "grep"), now: at(3))
+        XCTAssertEqual(machine.sessions["s1"]?.state, .yourTurn, "subagent tools do not wake the parent")
+        machine.handle(subagent("agentStop"), now: at(4))
+        XCTAssertEqual(machine.sessions["s1"]?.hasBackgroundJob, false)
+        XCTAssertEqual(machine.sessions["s1"]?.lastEventAt, at(4))
+    }
+
+    func testSeveralBackgroundSubagentsAreCountedSeparately() {
+        var machine = StateMachine()
+        machine.handle(event("UserPromptSubmit"), now: t0)
+        var other = event("PreToolUse", session: "child2", tool: "view")
+        other.parentSessionId = "s1"
+        machine.handle(subagent("PreToolUse", tool: "grep"), now: at(1))
+        machine.handle(other, now: at(1))
+        machine.handle(event("Stop"), now: at(2))
+        XCTAssertEqual(machine.sessions["s1"]?.backgroundAgents.count, 2)
+        machine.handle(subagent("Stop"), now: at(3))
+        XCTAssertEqual(machine.sessions["s1"]?.showsBackgroundJob, true)
+        other.eventName = "Stop"
+        machine.handle(other, now: at(4))
+        XCTAssertEqual(machine.sessions["s1"]?.showsBackgroundJob, false)
+    }
+
+    func testRunningSubagentKeepsChatFromExpiring() {
+        var machine = StateMachine(config: .init(yourTurnTimeout: 60, backgroundAgentTimeout: 600))
+        machine.handle(event("UserPromptSubmit"), now: t0)
+        machine.handle(subagent("PreToolUse", tool: "grep"), now: at(1))
+        machine.handle(event("Stop"), now: at(2))
+        XCTAssertEqual(machine.tick(now: at(300)), [])
+        XCTAssertNotNil(machine.sessions["s1"])
+    }
+
+    func testSilentSubagentIsDroppedAfterTimeout() {
+        var machine = StateMachine(config: .init(backgroundAgentTimeout: 600))
+        machine.handle(event("UserPromptSubmit"), now: t0)
+        machine.handle(subagent("PreToolUse", tool: "grep"), now: at(1))
+        machine.handle(event("Stop"), now: at(2))
+        machine.tick(now: at(500))
+        XCTAssertEqual(machine.sessions["s1"]?.hasBackgroundJob, true)
+        machine.tick(now: at(601))
+        XCTAssertEqual(machine.sessions["s1"]?.hasBackgroundJob, false)
+        XCTAssertEqual(machine.sessions["s1"]?.state, .yourTurn)
+    }
+
+    // MARK: - Closing one session
+
+    func testDismissHidesOnlyThatSession() {
+        var machine = StateMachine()
+        machine.handle(event("Stop", session: "s1"), now: t0)
+        machine.handle(event("UserPromptSubmit", session: "s2"), now: t0)
+        let transition = machine.dismiss(sessionId: "s1", now: at(1))
+        XCTAssertEqual(transition?.sessionId, "s1")
+        XCTAssertNil(transition?.session)
+        XCTAssertEqual(machine.orderedSessions.map(\.id), ["s2"])
+        XCTAssertEqual(machine.attentionSessions, [])
+        XCTAssertEqual(machine.aggregateState, .working)
+        XCTAssertNil(machine.dismiss(sessionId: "s1", now: at(2)), "already closed")
+    }
+
+    func testDismissedWorkingSessionReturnsWhenItNeedsTheUser() {
+        var machine = StateMachine()
+        machine.handle(event("UserPromptSubmit"), now: t0)
+        machine.dismiss(sessionId: "s1", now: at(1))
+        machine.handle(event("PreToolUse", tool: "Read"), now: at(2))
+        machine.handle(event("PostToolUse", tool: "Read"), now: at(3))
+        XCTAssertEqual(machine.orderedSessions, [], "ongoing work keeps the row closed")
+        let transitions = machine.handle(event("Stop"), now: at(4))
+        XCTAssertEqual(transitions.map(\.to), [.yourTurn])
+        XCTAssertEqual(machine.orderedSessions.map(\.id), ["s1"])
+    }
+
+    func testDismissedSessionReturnsOnNewPrompt() {
+        var machine = StateMachine()
+        machine.handle(event("Stop"), now: t0)
+        machine.dismiss(sessionId: "s1", now: at(1))
+        machine.handle(event("UserPromptSubmit"), now: at(2))
+        XCTAssertEqual(machine.orderedSessions.map(\.id), ["s1"])
+    }
+
+    func testDismissedSessionReturnsWhenApprovalTimerFires() {
+        var machine = StateMachine(config: .init(approvalDelay: 3))
+        machine.handle(event("PreToolUse", tool: "run_in_terminal"), now: t0)
+        machine.dismiss(sessionId: "s1", now: at(1))
+        XCTAssertEqual(machine.tick(now: at(3)).map(\.to), [.needsApproval])
+        XCTAssertEqual(machine.orderedSessions.map(\.id), ["s1"])
+    }
+
+    func testSessionDismissedAfterReplyStaysClosedWhenGracePeriodEnds() {
+        var machine = StateMachine(config: .init(replyGraceDelay: 5))
+        machine.handle(event("Stop"), now: t0)
+        machine.dismiss(sessionId: "s1", now: at(1))
+        XCTAssertEqual(machine.tick(now: at(5)), [], "no notification for a closed row")
+        XCTAssertEqual(machine.orderedSessions, [])
+    }
+
+    func testSessionDismissedBeforeReplyReturnsAsYourTurn() {
+        var machine = StateMachine(config: .init(replyGraceDelay: 5))
+        machine.handle(event("UserPromptSubmit"), now: t0)
+        machine.dismiss(sessionId: "s1", now: at(1))
+        machine.handle(event("Stop"), now: at(2))
+        XCTAssertEqual(machine.tick(now: at(7)).map(\.to), [.yourTurn])
+        XCTAssertEqual(machine.orderedSessions.map(\.id), ["s1"])
+    }
 }

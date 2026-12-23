@@ -1,3 +1,4 @@
+import AgentPillCore
 import AppKit
 
 /// Opens / focuses VS Code's Agents window via the `code` CLI.
@@ -30,22 +31,46 @@ enum VSCodeLauncher {
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }()
 
+    /// Opens the exact chat through the AgentPill Opener extension when it is installed and the
+    /// chat is known. Local chats belong to a workspace, so its window is focused first (the link
+    /// goes to the last active window). Everything else falls back to `open(cwd:)`.
+    static func open(chat: CopilotChat?, cwd: String?) {
+        guard let chat, let url = chat.openURL, isOpenerInstalled else { return open(cwd: cwd) }
+        if chat.kind == .local, let cwd, !cwd.isEmpty, let cli = codeCLI {
+            run(cli, arguments: [cwd]) // focuses the window that has the folder open
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { NSWorkspace.shared.open(url) }
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// True when the AgentPill Opener extension is installed in VS Code.
+    static var isOpenerInstalled: Bool {
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".vscode/extensions")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.contains { $0.hasPrefix("madebypatrik.agentpill-opener-") }
+    }
+
+    @discardableResult
+    private static func run(_ cli: URL, arguments: [String]) -> Bool {
+        let process = Process()
+        process.executableURL = cli
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            return true
+        } catch {
+            NSLog("AgentPill: failed to run code CLI: \(error.localizedDescription)")
+            return false
+        }
+    }
+
     /// Opens VS Code's Agents window, where the chat sessions live. (`code --agents <folder>` would
     /// start a *new* session, so no folder is passed.)
     static func open(cwd: String?) {
-        if let cli = codeCLI {
-            let process = Process()
-            process.executableURL = cli
-            process.arguments = ["--agents"]
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            do {
-                try process.run()
-                return
-            } catch {
-                NSLog("AgentPill: failed to run code CLI: \(error.localizedDescription)")
-            }
-        }
+        if let cli = codeCLI, run(cli, arguments: ["--agents"]) { return }
         activateApp()
     }
 

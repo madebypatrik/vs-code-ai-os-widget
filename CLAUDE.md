@@ -21,6 +21,9 @@ AgentPill is a macOS menu bar app (Swift 6, SwiftPM, macOS 14+) that shows when 
 | `~/.agentpill/report.sh` | `--install-hooks` | Forwards hook payloads to the app |
 | `~/.copilot/hooks/agentpill.json` | `--install-hooks` | Registers the hooks in VS Code |
 | `/Applications/AgentPill.app` | `scripts/install.sh` | Installed app |
+| `~/.vscode/extensions/madebypatrik.agentpill-opener-*` | `scripts/install.sh` | AgentPill Opener: opens a chat from `vscode://madebypatrik.agentpill-opener/open` |
+| `…/Code/User/workspaceStorage/*/state.vscdb` | VS Code (read only) | Chat names (`chat.ChatSessionStore.index`) |
+| `~/.copilot/session-state/*/workspace.yaml` | Copilot CLI (read only) | Chat names (`name:`) |
 
 ## Rules
 
@@ -30,6 +33,8 @@ AgentPill is a macOS menu bar app (Swift 6, SwiftPM, macOS 14+) that shows when 
 - Run `swift test` before every commit. All tests must pass.
 - `report.sh` must never write to stdout and must always exit 0. Hook output can reach the agent.
 - The event server must stay bound to `127.0.0.1` and keep rejecting requests that carry an `Origin` header.
+- Title files are only found through `CopilotChat(transcriptPath:home:)`, which accepts known Copilot paths only. Read nothing from them but the title.
+- The opener extension must only accept `kind=local|cli` and an id matching `^[A-Za-z0-9-]{1,64}$`.
 - Keep `AgentPillCore` free of AppKit and SwiftUI so the state machine stays unit-testable. Time is always passed in.
 - Never commit personal data: no real home paths, client or project names, emails or tokens. Fixtures and previews use `/Users/dev/projects/my-app`.
 - Never commit `.build/`, `build/` or `.env*` files.

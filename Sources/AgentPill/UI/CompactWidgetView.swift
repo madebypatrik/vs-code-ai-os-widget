@@ -7,14 +7,15 @@ struct WidgetContainer: View {
     let panel: PanelModel
     let port: UInt16
     let onOpen: (Session?) -> Void
+    let onOpenTerminal: (Session?) -> Void
     let onSnooze: () -> Void
 
     var body: some View {
         Group {
             if panel.isExpanded {
-                ActivityCardView(store: store, panel: panel, port: port, onOpen: onOpen, onSnooze: onSnooze)
+                ActivityCardView(store: store, panel: panel, port: port, onOpen: onOpen, onOpenTerminal: onOpenTerminal, onSnooze: onSnooze)
             } else {
-                CompactWidgetView(store: store, onOpen: onOpen, onSnooze: onSnooze, onExpand: { panel.isExpanded = true })
+                CompactWidgetView(store: store, onOpen: onOpen, onOpenTerminal: onOpenTerminal, onSnooze: onSnooze, onExpand: { panel.isExpanded = true })
             }
         }
         .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
@@ -33,6 +34,7 @@ struct CompactWidgetView: View {
 
     let store: SessionStore
     let onOpen: (Session?) -> Void
+    let onOpenTerminal: (Session?) -> Void
     let onSnooze: () -> Void
     let onExpand: () -> Void
 
@@ -55,6 +57,7 @@ struct CompactWidgetView: View {
                     CompactRow(session: session, now: store.now) { onOpen(session) }
                         .contextMenu {
                             Button("Öppna VS Code") { onOpen(session) }
+                            Button("Öppna terminal") { onOpenTerminal(session) }
                             Button("Påminn om 5 min", action: onSnooze)
                                 .disabled(!session.state.needsAttention)
                             Button("Visa detaljer", action: onExpand)
@@ -84,7 +87,7 @@ private struct CompactRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                StatusDot(state: session.state, size: 7)
+                StatusDot(state: session.state, size: 7, backgroundJob: session.showsBackgroundJob)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title)
                         .font(.system(size: 12, weight: .medium))
@@ -108,10 +111,16 @@ private struct CompactRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Öppna \(session.projectName) i VS Code")
+        .help(session.showsBackgroundJob
+            ? "Öppna \(session.fullName) i VS Code – \(Theme.backgroundJobLabel)"
+            : "Öppna \(session.fullName) i VS Code")
     }
 
     private var title: String {
+        session.showsBackgroundJob ? "\(baseTitle) · \(Theme.backgroundJobShort)" : baseTitle
+    }
+
+    private var baseTitle: String {
         switch session.state.displayState {
         case .needsApproval: "Väntar på godkännande"
         case .yourTurn: "Din tur"
@@ -122,8 +131,8 @@ private struct CompactRow: View {
 
     private var detail: String {
         if session.state == .needsApproval, let tool = session.pendingTool {
-            return "\(session.projectName) · \(tool.isCommand ? tool.detail ?? tool.name : tool.name)"
+            return "\(session.displayName) · \(tool.isCommand ? tool.detail ?? tool.name : tool.name)"
         }
-        return session.projectName
+        return session.fullName
     }
 }

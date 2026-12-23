@@ -12,14 +12,18 @@ public struct StateMachineConfig: Sendable, Equatable {
     /// Time after Stop during which further agent activity means it only sent an interim
     /// message and keeps working. 0 = Stop is always `yourTurn` right away.
     public var replyGraceDelay: TimeInterval
+    /// A subagent not heard from for this long is assumed gone (cancelled or crashed without Stop).
+    public var backgroundAgentTimeout: TimeInterval
 
     public init(
         approvalDelay: TimeInterval = 3,
         replyGraceDelay: TimeInterval = 0,
         yourTurnTimeout: TimeInterval? = nil,
         staleTimeout: TimeInterval = 2 * 60 * 60,
-        autoApprovedTools: Set<String> = []
+        autoApprovedTools: Set<String> = [],
+        backgroundAgentTimeout: TimeInterval = 30 * 60
     ) {
+        self.backgroundAgentTimeout = backgroundAgentTimeout
         self.approvalDelay = approvalDelay
         self.yourTurnTimeout = yourTurnTimeout
         self.staleTimeout = staleTimeout
@@ -51,12 +55,15 @@ public struct StateMachine: Sendable {
 
     /// Most urgent displayed state across sessions (`needsApproval` > `yourTurn` > `working` > `idle`).
     public var aggregateState: AgentState {
-        sessions.values.map(\.state.displayState).max() ?? .idle
+        visibleSessions.map(\.state.displayState).max() ?? .idle
     }
 
-    /// Sessions sorted by urgency, then by how long they have waited.
+    /// Sessions the user has not closed.
+    private var visibleSessions: [Session] { sessions.values.filter { $0.dismissedAt == nil } }
+
+    /// Visible sessions sorted by urgency, then by how long they have waited.
     public var orderedSessions: [Session] {
-        sessions.values.sorted {
+        visibleSessions.sorted {
             if $0.state.displayState != $1.state.displayState {
                 return $0.state.displayState > $1.state.displayState
             }
@@ -70,7 +77,7 @@ public struct StateMachine: Sendable {
     /// True when some session has a message from the agent that is not a "your turn" yet:
     /// it just replied, or it replied and then kept working.
     public var hasReply: Bool {
-        sessions.values.contains { $0.state == .replied || ($0.hasInterimReply && !$0.state.needsAttention) }
+        visibleSessions.contains { $0.state == .replied || ($0.hasInterimReply && !$0.state.needsAttention) }
     }
 
     // MARK: - Events
@@ -94,6 +101,7 @@ public struct StateMachine: Sendable {
             session.cwd = cwd
             session.projectName = Session.projectName(for: cwd)
         }
+        if let path = event.transcriptPath, !path.isEmpty { session.transcriptPath = path }
         session.lastEventAt = now
         let previous = session.state
 
@@ -152,6 +160,11 @@ public struct StateMachine: Sendable {
             break
         }
 
+        // A closed row comes back on a new prompt or when the session starts to need the user.
+        if kind == .userPromptSubmit
+            || (previous != session.state && session.state.needsAttention) {
+            session.dismissedAt = nil
+        }
         sessions[session.id] = session
         guard previous != session.state else { return [] }
         return [StateTransition(sessionId: session.id, from: previous, to: session.state, session: session)]
@@ -167,6 +180,16 @@ public struct StateMachine: Sendable {
         }
         guard var session = sessions[parent] else { return transitions }
         session.lastEventAt = now
+        // Track the subagent until its own Stop: a background agent keeps running after the
+        // parent's turn has ended, and the chat shows a ring until it is done.
+        switch event.kind {
+        case .stop:
+            session.backgroundAgents[event.sessionId] = nil
+        case .userPromptSubmit, .preToolUse, .postToolUse:
+            session.backgroundAgents[event.sessionId] = now
+        case .unknown:
+            if session.backgroundAgents[event.sessionId] != nil { session.backgroundAgents[event.sessionId] = now }
+        }
         sessions[parent] = session
 
         let busy: Set<AgentState> = [.working, .toolPending, .needsApproval]
@@ -176,6 +199,7 @@ public struct StateMachine: Sendable {
         var forwarded = event
         forwarded.sessionId = parent
         forwarded.parentSessionId = nil
+        forwarded.transcriptPath = nil // keep the parent's own transcript
         return transitions + handle(forwarded, now: now)
     }
 
@@ -185,11 +209,25 @@ public struct StateMachine: Sendable {
         var transitions: [StateTransition] = []
         for id in sessions.keys.sorted() {
             guard var session = sessions[id] else { continue }
+            if session.hasBackgroundJob {
+                session.backgroundAgents = session.backgroundAgents.filter {
+                    now.timeIntervalSince($0.value) < config.backgroundAgentTimeout
+                }
+                // The last agent just went quiet: the chat counts as quiet from now on.
+                if !session.hasBackgroundJob { session.lastEventAt = now }
+                sessions[id] = session
+            }
             let idleFor = now.timeIntervalSince(session.lastEventAt)
 
-            let expired = session.state.needsAttention
-                ? session.state == .yourTurn && config.yourTurnTimeout.map { idleFor >= $0 } == true
-                : idleFor >= config.staleTimeout
+            let expired: Bool
+            if session.hasBackgroundJob {
+                expired = false // a subagent is still running for this chat
+            } else if session.state.needsAttention {
+                // Waiting for the user: keep it until they act (or the optional timeout).
+                expired = session.state == .yourTurn && config.yourTurnTimeout.map { idleFor >= $0 } == true
+            } else {
+                expired = idleFor >= config.staleTimeout
+            }
             if expired {
                 sessions[id] = nil
                 parentOf = parentOf.filter { $0.value != id }
@@ -201,6 +239,12 @@ public struct StateMachine: Sendable {
                 session.state = .yourTurn // stateSince stays at Stop
                 session.yourTurnDeadline = nil
                 session.hasInterimReply = false
+                // Closed after this reply arrived: the user has seen it, so stay closed.
+                if let dismissedAt = session.dismissedAt, dismissedAt >= session.stateSince {
+                    sessions[id] = session
+                    continue
+                }
+                session.dismissedAt = nil
                 sessions[id] = session
                 transitions.append(StateTransition(sessionId: id, from: .replied, to: .yourTurn, session: session))
                 continue
@@ -209,6 +253,7 @@ public struct StateMachine: Sendable {
             if session.state == .toolPending, let deadline = session.approvalDeadline, now >= deadline {
                 session.state = .needsApproval // stateSince stays at PreToolUse
                 session.approvalDeadline = nil
+                session.dismissedAt = nil
                 sessions[id] = session
                 transitions.append(StateTransition(sessionId: id, from: .toolPending, to: .needsApproval, session: session))
             }
@@ -227,8 +272,19 @@ public struct StateMachine: Sendable {
         if previous != .toolPending { session.stateSince = now }
         session.state = .needsApproval
         session.approvalDeadline = nil
+        session.dismissedAt = nil
         sessions[session.id] = session
         return [StateTransition(sessionId: session.id, from: previous, to: .needsApproval, session: session)]
+    }
+
+    /// Closes a session's row without forgetting the session: ongoing work does not bring it
+    /// back, but a new prompt or a new need for the user does. Returns a transition without a
+    /// session, like `remove`, so notifications and reminders are cleared.
+    @discardableResult
+    public mutating func dismiss(sessionId: String, now: Date = Date()) -> StateTransition? {
+        guard let session = sessions[sessionId], session.dismissedAt == nil else { return nil }
+        sessions[sessionId]?.dismissedAt = now
+        return StateTransition(sessionId: sessionId, from: session.state, to: .idle, session: nil)
     }
 
     /// Removes a session (e.g. from a context menu). Returns the transition if it existed.
@@ -237,6 +293,15 @@ public struct StateMachine: Sendable {
         guard let session = sessions.removeValue(forKey: sessionId) else { return nil }
         parentOf = parentOf.filter { $0.value != sessionId }
         return StateTransition(sessionId: sessionId, from: session.state, to: .idle, session: nil)
+    }
+
+    /// Sets the chat name. Returns true if it changed.
+    @discardableResult
+    public mutating func setTitle(_ title: String?, for sessionId: String) -> Bool {
+        guard var session = sessions[sessionId], session.title != title else { return false }
+        session.title = title
+        sessions[sessionId] = session
+        return true
     }
 
     // MARK: - Helpers

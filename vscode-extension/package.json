@@ -1,0 +1,19 @@
+{
+  "name": "agentpill-opener",
+  "displayName": "AgentPill Opener",
+  "description": "Lets AgentPill open a specific Copilot chat in VS Code.",
+  "version": "0.1.2",
+  "publisher": "madebypatrik",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/madebypatrik/vs-code-ai-os-widget"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onUri"],
+  "main": "./extension.js",
+  "extensionKind": ["ui"]
+}
